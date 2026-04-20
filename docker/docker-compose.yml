@@ -1,0 +1,82 @@
+# ───────────────────────────────────────────────────────────────────────────────
+# web-search-service local stack
+# Includes: web-search-service, SearXNG, DDGS API server
+# ───────────────────────────────────────────────────────────────────────────────
+
+services:
+  # ── SearXNG (self-hosted meta-search engine) ───────────────────────────────
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: searxng
+    ports:
+      - "8081:8080"
+    volumes:
+      - searxng-data:/etc/searxng
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8081/
+      - SEARXNG_SECRET_KEY=!supersecretkeychangemeinproduction!
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # ── DDGS API server (DuckDuckGo JSON API) ───────────────────────────────────
+  ddgs:
+    image: ghcr.io/mikf/ddgs-api-server:latest
+    container_name: ddgs
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ── web-search-service ────────────────────────────────────────────────────────
+  web-search-service:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: web-search-service
+    ports:
+      - "8080:8080"
+    env_file:
+      - ../.env
+    environment:
+      # Local provider URLs (point to other containers)
+      SEARXNG_BASE_URL: http://searxng:8080
+      DDGS_BASE_URL: http://ddgs:8000
+      # Enable local providers
+      PROVIDER_SEARXNG_ENABLED: "true"
+      PROVIDER_DDGS_ENABLED: "true"
+      # Disable legacy DDG (we use ddgs instead)
+      PROVIDER_DDG_ENABLED: "false"
+      # External providers (disabled by default - add keys in .env)
+      PROVIDER_BRAVE_ENABLED: "false"
+      PROVIDER_SERPER_ENABLED: "false"
+      PROVIDER_SERPAPI_ENABLED: "false"
+      # Logging
+      LOG_FORMAT: json
+      LOG_LEVEL: INFO
+    restart: unless-stopped
+    depends_on:
+      searxng:
+        condition: service_healthy
+      ddgs:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  searxng-data:
